@@ -6,7 +6,7 @@ export type LevelConfig = {
   height: number;
   start: Cell;
   start_dir: Dir8;
-  bananas: Cell[];
+  mangoes: Cell[];
   water: Cell[];
   objective: "collect_all" | "reach_goal";
   goal?: Cell;
@@ -15,8 +15,9 @@ export type LevelConfig = {
 export type Command =
   | { op: "turn"; angle: number }
   | { op: "forward"; steps: number }
+  | { op: "jump"; steps: number }          // ← NEW
   | { op: "repeat"; times: number; body: Command[] }
-  | { op: "if_ahead"; tile: "water" | "banana" | "empty"; body: Command[] };
+  | { op: "if_ahead"; tile: "water" | "mangoes" | "empty"; body: Command[] };
 
 export type Program = { commands: Command[] };
 
@@ -31,7 +32,7 @@ export class Game {
   level: LevelConfig;
   pos: Cell;
   dir: Dir8;
-  bananas: Set<string>;
+  mangoes: Set<string>;
   water: Set<string>;
   collected = 0;
 
@@ -39,14 +40,14 @@ export class Game {
     this.level = level;
     this.pos = [...level.start] as Cell;
     this.dir = level.start_dir;
-    this.bananas = new Set(level.bananas.map(key));
+    this.mangoes = new Set(level.mangoes.map(key));
     this.water = new Set(level.water.map(key));
   }
 
   reset() {
     this.pos = [...this.level.start] as Cell;
     this.dir = this.level.start_dir;
-    this.bananas = new Set(this.level.bananas.map(key));
+    this.mangoes = new Set(this.level.mangoes.map(key));
     this.water = new Set(this.level.water.map(key));
     this.collected = 0;
   }
@@ -58,10 +59,10 @@ export class Game {
     const d = DIRS[this.dir];
     return [this.pos[0]+d[0], this.pos[1]+d[1]];
   }
-  private tileAt(c: Cell): "water"|"banana"|"empty" {
+  private tileAt(c: Cell): "water"|"mangoes"|"empty" {
     const k = key(c);
     if (this.water.has(k)) return "water";
-    if (this.bananas.has(k)) return "banana";
+    if (this.mangoes.has(k)) return "mangoes";
     return "empty";
   }
 
@@ -77,7 +78,7 @@ export class Game {
       switch (c.op) {
         case "turn": {
           const ang = c.angle ?? 0;
-          const nd = (((this.dir + ang) % 360) + 360) % 360 as Dir8;
+          const nd = (((this.dir - ang) % 360) + 360) % 360 as Dir8;
           if (!(nd in DIRS)) throw new Error("Turn must be a multiple of 45°.");
           this.dir = nd;
           break;
@@ -88,10 +89,27 @@ export class Game {
             const nx = this.ahead();
             if (!this.inBounds(nx)) throw new Error("Out of bounds!");
             if (this.tileAt(nx) === "water") throw new Error("Fell in water!");
+            // this.pos = nx as Cell;
+            // this.mangoes.delete(key(nx as Cell));
+            // onStep?.(this.pos);
             this.pos = nx as Cell;
-            this.bananas.delete(key(nx as Cell));
-            onStep?.(this.pos);
+            onStep?.(this.pos);              // tell React to animate first
+            this.mangoes.delete(key(nx as Cell));  // then remove mango
           }
+          break;
+        }
+        case "jump": { // ← NEW
+          const steps = clamp(c.steps ?? 1, 1, 10);
+          const d = DIRS[this.dir];
+          const landing: Cell = [ this.pos[0] + d[0]*steps, this.pos[1] + d[1]*steps ];
+          if (!this.inBounds(landing)) throw new Error("Out of bounds!");
+          if (this.tileAt(landing) === "water") throw new Error("Splash! Landed in water!");
+          // this.pos = landing;
+          // this.mangoes.delete(key(landing));
+          // onStep?.(this.pos);
+          this.pos = landing;
+          onStep?.(this.pos);
+          this.mangoes.delete(key(landing));
           break;
         }
         case "repeat": {
@@ -111,8 +129,8 @@ export class Game {
 
     try {
       execList(program.commands, 0);
-      if (this.level.objective === "collect_all" && this.bananas.size>0) {
-        return { ok:false, reason:"Not all bananas collected!" };
+      if (this.level.objective === "collect_all" && this.mangoes.size>0) {
+        return { ok:false, reason:"Not all mangoes collected!" };
       }
       if (this.level.objective === "reach_goal" && this.level.goal) {
         const atGoal = this.pos[0]===this.level.goal[0] && this.pos[1]===this.level.goal[1];
@@ -125,7 +143,8 @@ export class Game {
   }
 
   // helpers for UI
-  bananasToArray(): [number,number][]{ return Array.from(this.bananas).map(s=>s.split(",").map(Number) as [number,number]); }
+  mangoesToArray(): [number,number][]{ return Array.from(this.mangoes).map(s=>s.split(",").map(Number) as [number,number]); }
   waterToArray():   [number,number][]{ return Array.from(this.water).map(s=>s.split(",").map(Number) as [number,number]); }
   currentPos():     [number,number]{ return this.pos; }
+  currentDir():     Dir8 { return this.dir; } // optional, useful for drawing
 }
