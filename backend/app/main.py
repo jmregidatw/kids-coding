@@ -1,29 +1,14 @@
 # backend/app/main.py
 
+import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from typing import List, Literal, Tuple
 import re
 
-# ---- basic types ----
-Cell = Tuple[int, int]
-Dir8 = Literal[0, 45, 90, 135, 180, 225, 270, 315]
+from app.models import LevelConfig, AgentRequest, Cell
+from app.agent import agent
 
-# ---- Pydantic models ----
-class LevelConfig(BaseModel):
-    width: int
-    height: int
-    start: Cell
-    start_dir: Dir8
-    mangoes: List[Cell]
-    water: List[Cell]
-    objective: Literal["collect_all", "reach_goal"] = "collect_all"
-    # 👇 NEW: let agent/user pick the emoji (🎃 👻 🍬 🦇 🥭 …)
-    item_emoji: str | None = None
-
-class AgentRequest(BaseModel):
-    prompt: str
+logger = logging.getLogger(__name__)
 
 # ---- FastAPI app ----
 app = FastAPI()
@@ -116,6 +101,10 @@ def prompt_to_level(text: str) -> LevelConfig:
 
 # ---------- endpoint ----------
 @app.post("/agent/level", response_model=LevelConfig)
-def agent_level(req: AgentRequest):
-    lvl = prompt_to_level(req.prompt)
-    return lvl
+async def agent_level(req: AgentRequest):
+    try:
+        result = await agent.run(req.prompt)
+        return result.output
+    except Exception as e:
+        logger.warning("Ollama agent failed (%s), falling back to regex parser", e)
+        return prompt_to_level(req.prompt)
